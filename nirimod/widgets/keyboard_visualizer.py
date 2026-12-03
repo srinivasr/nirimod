@@ -18,7 +18,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, GObject, Gtk
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Adw, GLib, GObject, Gtk, Pango, PangoCairo
 
 from nirimod.xkb_helper import XkbHelper
 
@@ -630,6 +632,9 @@ class KeyboardVisualizer(Gtk.Box):
             return
         self._key_rects = []
 
+        layout = PangoCairo.create_layout(cr)
+        font_desc = Pango.FontDescription("Sans Bold")
+
         # Internal margins
         pad_x, pad_y = 16, 12
         chassis_r = 12.0
@@ -742,48 +747,51 @@ class KeyboardVisualizer(Gtk.Box):
                     first_mod = self._first_modifier(binds)
                     if first_mod:
                         mod_fs = max(4.5, kh * 0.14)
-                        cr.select_font_face("Sans", 0, 1)
-                        cr.set_font_size(mod_fs)
+                        font_desc.set_absolute_size(int(mod_fs * Pango.SCALE))
+                        layout.set_font_description(font_desc)
+                        layout.set_text(first_mod[:3].upper(), -1)
                         mx = int(kx + 6)
-                        my = int(ky + mod_fs + 5)
+                        my = int(ky + 4)
                         cr.set_source_rgba(*_COL_BOUND_MOD)
                         cr.move_to(mx, my)
-                        cr.show_text(first_mod[:3].upper())
+                        PangoCairo.show_layout(cr, layout)
 
                 fs = max(7.0, kh * 0.26)
-                cr.select_font_face("Sans", 0, 1)
-                cr.set_font_size(fs)
-                te = cr.text_extents(label)
-                tx = int(kx + (kw - te.width) / 2 - te.x_bearing)
-                ty = int(ky + (kh + te.height) / 2 - te.height / 2)
+                font_desc.set_absolute_size(int(fs * Pango.SCALE))
+                layout.set_font_description(font_desc)
+                layout.set_text(label, -1)
+                ink, log = layout.get_pixel_extents()
+                tx = int(kx + (kw - log.width) / 2)
+                ty = int(ky + (kh - log.height) / 2)
 
                 # Drop shadow
                 cr.set_source_rgba(0, 0, 0, 0.5)
                 cr.move_to(tx, ty + 1)
-                cr.show_text(label)
+                PangoCairo.show_layout(cr, layout)
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.9)
                 cr.move_to(tx, ty)
-                cr.show_text(label)
+                PangoCairo.show_layout(cr, layout)
 
                 if len(binds) > 1:
                     badge_txt = str(len(binds))
                     bfs = max(5.0, kh * 0.14)
-                    cr.select_font_face("Sans", 0, 1)
-                    cr.set_font_size(bfs)
-                    bte = cr.text_extents(badge_txt)
+                    font_desc.set_absolute_size(int(bfs * Pango.SCALE))
+                    layout.set_font_description(font_desc)
+                    layout.set_text(badge_txt, -1)
+                    b_ink, b_log = layout.get_pixel_extents()
                     bpad = 2.0
-                    bw = bte.width + bpad * 2
-                    bh_pill = bte.height + bpad * 2
+                    bh_pill = b_ink.height + bpad * 2
+                    bw = max(bh_pill, b_ink.width + bpad * 2)
                     bx = int(kx + kw - bw - 5)
                     by = int(ky + kh - bh_pill - 5)
                     cr.set_source_rgba(*_COL_BADGE_BG)
                     self._rounded_rect(cr, bx, by, bw, bh_pill, bh_pill / 2)
                     cr.fill()
                     cr.set_source_rgba(*_COL_BADGE_FG)
-                    cr.move_to(
-                        int(bx + bpad - bte.x_bearing), int(by + bpad - bte.y_bearing)
-                    )
-                    cr.show_text(badge_txt)
+                    tx_b = int(bx + (bw - b_log.width) / 2)
+                    ty_b = int(by + (bh_pill - b_log.height) / 2)
+                    cr.move_to(tx_b, ty_b)
+                    PangoCairo.show_layout(cr, layout)
 
                 self._key_rects.append((kid, kx, ky, kw, kh))
                 x += key_w
