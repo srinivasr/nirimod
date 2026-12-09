@@ -60,7 +60,7 @@ nirimod -p bindings -c ~/dotfiles/niri/config.kdl
 nirimod --help                   # list options and valid page IDs
 ```
 
-Valid `--page` / `-p` IDs, matching the sidebar order: `input`, `bindings`, `outputs`, `appearance`, `animations`, `layout`, `workspaces`, `window_rules`, `startup`, `environment`, `gestures`, `raw_config`. An unknown ID exits with status 2 before the config is read or a window is opened.
+Valid `--page` / `-p` IDs, matching the sidebar order: `input`, `bindings`, `outputs`, `appearance`, `animations`, `layout`, `workspaces`, `window_rules`, `startup`, `environment`, `gestures`, `recent_windows`, `switch_events`, `raw_config`. An unknown ID exits with status 2 before the config is read or a window is opened.
 
 ## Installation
 

@@ -177,6 +177,8 @@ page_modules = [
     ("outputs", "nirimod.pages.outputs"),
     ("input_page", "nirimod.pages.input_page"),
     ("gestures", "nirimod.pages.gestures"),
+    ("recent_windows", "nirimod.pages.recent_windows"),
+    ("switch_events", "nirimod.pages.switch_events"),
     ("raw_config", "nirimod.pages.raw_config"),
 ]
 

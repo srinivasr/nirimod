@@ -53,6 +53,8 @@ SIDEBAR_GROUPS = [
             ("startup", "system-run-symbolic", "Startup"),
             ("environment", "preferences-other-symbolic", "Environment"),
             ("gestures", "input-touchpad-symbolic", "Gestures & Misc"),
+            ("recent_windows", "view-list-symbolic", "Recent Windows"),
+            ("switch_events", "computer-laptop-symbolic", "Switch Events"),
         ],
     ),
     (
@@ -114,6 +116,8 @@ class NiriModWindow(Adw.ApplicationWindow):
         self._niri_banner.set_visible(not self.app_state.niri_running)
         root_box.append(self._niri_banner)
 
+        self._header_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+
         self._split_view = Adw.NavigationSplitView()
         self._split_view.set_vexpand(True)
         root_box.append(self._split_view)
@@ -136,6 +140,7 @@ class NiriModWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         title_widget = Adw.WindowTitle(title="NiriMod")
         header.set_title_widget(title_widget)
+        self._header_size_group.add_widget(header)
 
         sidebar_box.append(header)
 
@@ -318,6 +323,8 @@ class NiriModWindow(Adw.ApplicationWindow):
             workspaces,
             environment,
             gestures,
+            recent_windows,
+            switch_events,
             raw_config,
         )
 
@@ -333,6 +340,8 @@ class NiriModWindow(Adw.ApplicationWindow):
             "workspaces": workspaces.WorkspacesPage,
             "environment": environment.EnvironmentPage,
             "gestures": gestures.GesturesPage,
+            "recent_windows": recent_windows.RecentWindowsPage,
+            "switch_events": switch_events.SwitchEventsPage,
             "raw_config": raw_config.RawConfigPage,
         }
         for page_id, _, title in SIDEBAR_PAGES:
@@ -340,8 +349,23 @@ class NiriModWindow(Adw.ApplicationWindow):
             if cls:
                 page_obj = cls(window=self)
                 widget = page_obj.build()
+                hb = self._find_header_bar(widget)
+                if hb is not None:
+                    self._header_size_group.add_widget(hb)
                 self._pages[page_id] = page_obj
                 self._stack.add_named(widget, page_id)
+
+    @staticmethod
+    def _find_header_bar(widget: Gtk.Widget) -> Adw.HeaderBar | None:
+        if isinstance(widget, Adw.HeaderBar):
+            return widget
+        child = widget.get_first_child()
+        while child is not None:
+            found = NiriModWindow._find_header_bar(child)
+            if found is not None:
+                return found
+            child = child.get_next_sibling()
+        return None
 
     def _on_row_selected(self, _lb, row):
         if row is None:
