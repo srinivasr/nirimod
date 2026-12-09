@@ -6,6 +6,8 @@ Tab 2: "Keyboard Map"     — Cairo keyboard visualizer ported from omer-biz/vis
 
 from __future__ import annotations
 
+import re
+
 
 import gi
 
@@ -20,79 +22,200 @@ from nirimod.widgets import KeyboardVisualizer, normalize_key_id
 
 MODIFIERS = ["Mod", "Super", "Ctrl", "Alt", "Shift"]
 
+# Actions niri accepts in a `binds {}` block (checked against `niri validate`).
+# IPC-only actions such as focus-window, set-window-urgent, stop-cast and
+# load-config-file are rejected by the config parser, so they are not listed.
 NIRI_ACTIONS = [
     "close-window",
+    "fullscreen-window",
+    "toggle-windowed-fullscreen",
+    "maximize-column",
+    "maximize-window-to-edges",
+    "expand-column-to-available-width",
     "focus-column-left",
     "focus-column-right",
     "focus-column-first",
     "focus-column-last",
+    "focus-column-left-or-last",
+    "focus-column-right-or-first",
+    "focus-column-or-monitor-left",
+    "focus-column-or-monitor-right",
+    "focus-column",
+    "focus-window-in-column",
+    "focus-window-previous",
     "focus-window-down",
     "focus-window-up",
+    "focus-window-top",
+    "focus-window-bottom",
+    "focus-window-down-or-top",
+    "focus-window-up-or-bottom",
+    "focus-window-down-or-column-left",
+    "focus-window-down-or-column-right",
+    "focus-window-up-or-column-left",
+    "focus-window-up-or-column-right",
+    "focus-window-or-monitor-down",
+    "focus-window-or-monitor-up",
+    "focus-window-or-workspace-down",
+    "focus-window-or-workspace-up",
     "move-column-left",
     "move-column-right",
     "move-column-to-first",
     "move-column-to-last",
+    "move-column-to-index",
+    "move-column-left-or-to-monitor-left",
+    "move-column-right-or-to-monitor-right",
     "move-window-down",
     "move-window-up",
-    "focus-workspace-down",
-    "focus-workspace-up",
-    "focus-workspace",
-    "move-column-to-workspace",
-    "move-window-to-workspace",
-    "move-column-to-workspace-down",
-    "move-column-to-workspace-up",
-    "move-workspace-down",
-    "move-workspace-up",
-    "focus-monitor-left",
-    "focus-monitor-right",
-    "focus-monitor-up",
-    "focus-monitor-down",
-    "move-column-to-monitor-left",
-    "move-column-to-monitor-right",
-    "move-column-to-monitor-down",
-    "move-column-to-monitor-up",
-    "maximize-column",
-    "fullscreen-window",
-    "maximize-window-to-edges",
-    "switch-preset-column-width",
-    "switch-preset-window-height",
-    "set-column-width",
-    "set-window-height",
-    "set-dynamic-cast-window",
-    "set-dynamic-cast-monitor",
-    "clear-dynamic-cast-target",
-    "reset-window-height",
-    "center-column",
-    "center-visible-columns",
-    "screenshot",
-    "screenshot-screen",
-    "screenshot-window",
-    "spawn",
-    "spawn-sh",
-    "quit",
-    "power-off-monitors",
-    "toggle-window-floating",
-    "switch-focus-between-floating-and-tiling",
-    "toggle-column-tabbed-display",
-    "toggle-overview",
+    "move-window-down-or-to-workspace-down",
+    "move-window-up-or-to-workspace-up",
+    "swap-window-left",
+    "swap-window-right",
     "consume-or-expel-window-left",
     "consume-or-expel-window-right",
     "consume-window-into-column",
     "expel-window-from-column",
-    "expand-column-to-available-width",
+    "toggle-column-tabbed-display",
+    "set-column-display",
+    "center-column",
+    "center-window",
+    "center-visible-columns",
+    "focus-workspace",
+    "focus-workspace-down",
+    "focus-workspace-up",
+    "focus-workspace-previous",
+    "move-column-to-workspace",
+    "move-column-to-workspace-down",
+    "move-column-to-workspace-up",
+    "move-window-to-workspace",
+    "move-window-to-workspace-down",
+    "move-window-to-workspace-up",
+    "move-workspace-down",
+    "move-workspace-up",
+    "move-workspace-to-index",
+    "set-workspace-name",
+    "unset-workspace-name",
+    "focus-monitor",
+    "focus-monitor-left",
+    "focus-monitor-right",
+    "focus-monitor-up",
+    "focus-monitor-down",
+    "focus-monitor-next",
+    "focus-monitor-previous",
+    "move-column-to-monitor",
+    "move-column-to-monitor-left",
+    "move-column-to-monitor-right",
+    "move-column-to-monitor-up",
+    "move-column-to-monitor-down",
+    "move-column-to-monitor-next",
+    "move-column-to-monitor-previous",
+    "move-window-to-monitor",
+    "move-window-to-monitor-left",
+    "move-window-to-monitor-right",
+    "move-window-to-monitor-up",
+    "move-window-to-monitor-down",
+    "move-window-to-monitor-next",
+    "move-window-to-monitor-previous",
+    "move-workspace-to-monitor",
+    "move-workspace-to-monitor-left",
+    "move-workspace-to-monitor-right",
+    "move-workspace-to-monitor-up",
+    "move-workspace-to-monitor-down",
+    "move-workspace-to-monitor-next",
+    "move-workspace-to-monitor-previous",
+    "set-column-width",
+    "set-window-width",
+    "set-window-height",
+    "reset-window-height",
+    "switch-preset-column-width",
+    "switch-preset-column-width-back",
+    "switch-preset-window-width",
+    "switch-preset-window-width-back",
+    "switch-preset-window-height",
+    "switch-preset-window-height-back",
+    "toggle-window-floating",
+    "move-window-to-floating",
+    "move-window-to-tiling",
+    "focus-floating",
+    "focus-tiling",
+    "switch-focus-between-floating-and-tiling",
+    "toggle-window-rule-opacity",
+    "toggle-overview",
+    "open-overview",
+    "close-overview",
+    "set-dynamic-cast-window",
+    "set-dynamic-cast-monitor",
+    "clear-dynamic-cast-target",
+    "screenshot",
+    "screenshot-screen",
+    "screenshot-window",
+    "switch-layout",
     "show-hotkey-overlay",
     "toggle-keyboard-shortcuts-inhibit",
-    "toggle-windowed-fullscreen",
+    "power-off-monitors",
+    "power-on-monitors",
+    "suspend",
+    "do-screen-transition",
+    "spawn",
+    "spawn-sh",
+    "quit",
+    "toggle-debug-tint",
+    "debug-toggle-opaque-regions",
+    "debug-toggle-damage",
 ]
 
 
+# Props with dedicated bind fields; anything else is kept in ``extra_props``
+# (cooldown-ms, hotkey-overlay-title, allow-inhibiting, future props).
 _KNOWN_BIND_PROPS = {"allow-when-locked", "repeat"}
 
+# Actions whose positional argument is an index (or a name) that must keep its
+# int type when written back to the config.
 WORKSPACE_INDEX_ACTIONS = {
     "focus-workspace",
     "move-column-to-workspace",
     "move-window-to-workspace",
+    "move-column-to-index",
+    "move-workspace-to-index",
+    "focus-column",
+    "focus-window-in-column",
 }
+
+_ACTION_PROP_RE = re.compile(r"^([a-z][a-z0-9-]*)=(.*)$")
+
+
+def _parse_prop_value(raw: str):
+    low = raw.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low == "null":
+        return None
+    try:
+        return int(raw, 0)
+    except ValueError:
+        pass
+    try:
+        return float(raw)
+    except ValueError:
+        return raw.strip("\"'")
+
+
+def format_action_props_for_display(props: dict) -> str:
+    parts = []
+    for k, v in props.items():
+        if v is True:
+            parts.append(f"{k}=true")
+        elif v is False:
+            parts.append(f"{k}=false")
+        elif v is None:
+            parts.append(f"{k}=null")
+        elif isinstance(v, str):
+            escaped = v.replace("\\", "\\\\").replace('"', '\\"')
+            parts.append(f'{k}="{escaped}"')
+        else:
+            parts.append(f"{k}={v}")
+    return " ".join(parts)
 
 
 def format_action_args_for_display(action: str, args: list) -> str:
@@ -118,30 +241,85 @@ def format_action_args_for_display(action: str, args: list) -> str:
 
 
 def parse_action_args(action: str, arg_text: str) -> list:
+    return parse_action_args_and_props(action, arg_text)[0]
+
+
+def parse_action_args_and_props(action: str, arg_text: str) -> tuple[list, dict]:
+    """Split the argument field into positional args and ``key=value`` props.
+
+    Unquoted ``key=value`` tokens become properties of the action node
+    (e.g. ``screenshot show-pointer=false`` or ``quit skip-confirmation=true``).
+    ``spawn`` and ``spawn-sh`` take their text verbatim, so they never get props.
+    """
     stripped = arg_text.strip()
     if not stripped:
-        return []
+        return [], {}
     if action == "spawn-sh":
-        return [stripped]
+        return [stripped], {}
+    if action == "spawn":
+        return _coerce_tokens(action, _tokenize_arg_text(stripped)), {}
 
-    import shlex
+    arg_tokens: list[tuple[str, bool, bool]] = []
+    props: dict = {}
+    for tok_val, whole_quoted, eq_val_quoted in _tokenize_arg_text(stripped):
+        if not whole_quoted:
+            m = _ACTION_PROP_RE.match(tok_val)
+            if m:
+                key, raw_val = m.group(1), m.group(2)
+                props[key] = raw_val if eq_val_quoted else _parse_prop_value(raw_val)
+                continue
+        arg_tokens.append((tok_val, whole_quoted, eq_val_quoted))
+    return _coerce_tokens(action, arg_tokens), props
 
-    lexer = shlex.shlex(stripped, posix=False)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        raw_tokens = list(lexer)
-    except ValueError:
-        raw_tokens = stripped.split()
 
+def _tokenize_arg_text(text: str) -> list[tuple[str, bool, bool]]:
+    """Tokenize space-separated args/props, preserving quoted segments and escapes.
+
+    Returns ``(value, whole_token_quoted, value_after_eq_quoted)`` tuples.
+    """
+    tokens: list[tuple[str, bool, bool]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        whole_quoted = text[i] in ('"', "'")
+        eq_val_quoted = False
+        seen_eq = False
+        buf: list[str] = []
+        while i < n and not text[i].isspace():
+            ch = text[i]
+            if ch in ('"', "'"):
+                quote = ch
+                if seen_eq and not buf[buf.index("=") + 1 :]:
+                    eq_val_quoted = True
+                i += 1
+                while i < n and text[i] != quote:
+                    if quote == '"' and text[i] == "\\" and i + 1 < n:
+                        nxt = text[i + 1]
+                        if nxt in ('"', "\\"):
+                            buf.append(nxt)
+                            i += 2
+                            continue
+                    buf.append(text[i])
+                    i += 1
+                if i < n and text[i] == quote:
+                    i += 1
+            else:
+                if ch == "=" and not whole_quoted and not seen_eq:
+                    seen_eq = True
+                buf.append(ch)
+                i += 1
+        tokens.append(("".join(buf), whole_quoted, eq_val_quoted))
+    return tokens
+
+
+def _coerce_tokens(action: str, tokens: list[tuple[str, bool, bool]]) -> list:
     parsed: list = []
-    for tok in raw_tokens:
-        if len(tok) >= 2 and (
-            (tok.startswith('"') and tok.endswith('"'))
-            or (tok.startswith("'") and tok.endswith("'"))
-        ):
-            parsed.append(tok[1:-1])
-        elif action in WORKSPACE_INDEX_ACTIONS:
+    for tok, quoted, *_ in tokens:
+        if not quoted and action in WORKSPACE_INDEX_ACTIONS:
             try:
                 parsed.append(int(tok, 0))
             except ValueError:
@@ -159,8 +337,10 @@ def _make_bind(
     repeat: bool = True,
     extra_props: dict | None = None,
     node: KdlNode | None = None,
+    action_props: dict | None = None,
 ) -> dict:
     return {
+        "action_props": action_props or {},
         "keysym": keysym,
         "action": action,
         "action_args": action_args or [],
@@ -200,9 +380,11 @@ def _parse_binds_from_nodes(nodes: list[KdlNode]) -> list[dict]:
         extra_props = {
             k: v for k, v in child.props.items() if k not in _KNOWN_BIND_PROPS
         }
+        action_props: dict = {}
         for sub in child.children:
             action = sub.name
             action_args = list(sub.args)
+            action_props = dict(sub.props)
         result.append(
             _make_bind(
                 keysym,
@@ -212,6 +394,7 @@ def _parse_binds_from_nodes(nodes: list[KdlNode]) -> list[dict]:
                 repeat,
                 extra_props,
                 node=child,
+                action_props=action_props,
             )
         )
     return result
@@ -256,10 +439,12 @@ def _write_binds_to_node(binds_list: list[dict], binds_node: KdlNode):
                 action_node = child.children[0]
                 action_node.name = b["action"]
                 action_node.args = list(args)
+                action_node.props = dict(b.get("action_props") or {})
                 child.children = [action_node]
             else:
                 action_node = KdlNode(name=b["action"])
                 action_node.args = list(args)
+                action_node.props = dict(b.get("action_props") or {})
                 action_node.leading_trivia = " "
                 child.children.append(action_node)
         else:
@@ -566,7 +751,11 @@ class BindingsPage(BasePage):
         keysym = b["keysym"]
         action = b["action"]
         action_args = b.get("action_args") or []
-        action_arg_display = " ".join(str(a) for a in action_args)
+        action_props = b.get("action_props") or {}
+        parts = [str(a) for a in action_args]
+        if action_props:
+            parts.append(format_action_props_for_display(action_props))
+        action_arg_display = " ".join(parts)
 
         full_action = f"{action} {action_arg_display}".strip()
         if not full_action:
@@ -698,14 +887,7 @@ class BindingsPage(BasePage):
         else:
             display_key = key_id.capitalize()
 
-        new_bind = {
-            "keysym": f"Mod+{display_key}",
-            "action": "",
-            "action_args": [],
-            "allow_when_locked": False,
-            "repeat": True,
-            "extra_props": {},
-        }
+        new_bind = _make_bind(f"Mod+{display_key}")
         self._show_bind_dialog(new_bind, -1)
 
     def _on_delete_clicked(self, idx: int):
@@ -763,16 +945,30 @@ class BindingsPage(BasePage):
 
         # Action group
         act_grp = Adw.PreferencesGroup(title="Action")
-        act_model = Gtk.StringList.new(NIRI_ACTIONS)
-        act_combo = Adw.ComboRow(title="Action", model=act_model)
         cur_action = bind["action"] if bind else ""
-        if cur_action in NIRI_ACTIONS:
-            act_combo.set_selected(NIRI_ACTIONS.index(cur_action))
+        # An action this build doesn't know about (e.g. from a newer niri) is
+        # kept selectable so editing the bind can't silently replace it.
+        action_names = list(NIRI_ACTIONS)
+        if cur_action and cur_action not in action_names:
+            action_names.insert(0, cur_action)
+        act_model = Gtk.StringList.new(action_names)
+        act_combo = Adw.ComboRow(title="Action", model=act_model)
+        act_combo.set_enable_search(True)
+        if cur_action in action_names:
+            act_combo.set_selected(action_names.index(cur_action))
         act_grp.add(act_combo)
 
-        arg_row = Adw.EntryRow(title="Argument (for spawn, focus-workspace, etc.)")
+        arg_row = Adw.EntryRow(
+            title="Arguments and properties (e.g. focus-workspace 2, screenshot show-pointer=false)"
+        )
         cur_args = (bind.get("action_args") or []) if bind else []
-        arg_row.set_text(format_action_args_for_display(cur_action, cur_args))
+        arg_text_init = format_action_args_for_display(cur_action, cur_args)
+        cur_props = (bind.get("action_props") or {}) if bind else {}
+        if cur_props:
+            arg_text_init = (
+                f"{arg_text_init} {format_action_props_for_display(cur_props)}"
+            ).strip()
+        arg_row.set_text(arg_text_init)
         act_grp.add(arg_row)
         prefs.add(act_grp)
 
@@ -785,6 +981,51 @@ class BindingsPage(BasePage):
         repeat_row = Adw.SwitchRow(title="Repeat")
         repeat_row.set_active(bind["repeat"] if bind else True)
         opt_grp.add(repeat_row)
+
+        cur_extra = (bind.get("extra_props") or {}) if bind else {}
+
+        inhibit_row = Adw.SwitchRow(
+            title="Allow Inhibiting",
+            subtitle="Let apps that inhibit keyboard shortcuts capture this bind",
+        )
+        inhibit_row.set_active(cur_extra.get("allow-inhibiting", True) is not False)
+        opt_grp.add(inhibit_row)
+
+        try:
+            cooldown_val = max(0, int(float(cur_extra.get("cooldown-ms") or 0)))
+        except (TypeError, ValueError):
+            cooldown_val = 0
+        cooldown_adj = Gtk.Adjustment(
+            value=cooldown_val,
+            lower=0,
+            upper=10000,
+            step_increment=50,
+        )
+        cooldown_row = Adw.SpinRow(
+            title="Cooldown (ms)",
+            subtitle="Rate-limit the bind; 0 disables (mostly for scroll binds)",
+            adjustment=cooldown_adj,
+            digits=0,
+        )
+        opt_grp.add(cooldown_row)
+
+        title_val = cur_extra.get("hotkey-overlay-title", "")
+        hide_in_overlay = "hotkey-overlay-title" in cur_extra and title_val is None
+        overlay_row = Adw.EntryRow(title="Hotkey Overlay Title (Pango markup allowed)")
+        overlay_row.set_text("" if title_val is None else str(title_val))
+        overlay_row.set_sensitive(not hide_in_overlay)
+        opt_grp.add(overlay_row)
+
+        hide_row = Adw.SwitchRow(
+            title="Hide from Hotkey Overlay",
+            subtitle="Removes a built-in entry for this bind",
+        )
+        hide_row.set_active(hide_in_overlay)
+        hide_row.connect(
+            "notify::active",
+            lambda r, _: overlay_row.set_sensitive(not r.get_active()),
+        )
+        opt_grp.add(hide_row)
         prefs.add(opt_grp)
 
         box.append(prefs)
@@ -836,17 +1077,32 @@ class BindingsPage(BasePage):
                     conflict_banner.set_revealed(True)
                     return
             action_idx = act_combo.get_selected()
-            action = NIRI_ACTIONS[action_idx] if action_idx < len(NIRI_ACTIONS) else ""
+            action = action_names[action_idx] if action_idx < len(action_names) else ""
             arg_text = arg_row.get_text().strip()
-            new_args = parse_action_args(action, arg_text)
+            new_args, new_action_props = parse_action_args_and_props(action, arg_text)
+
+            extra = dict(bind.get("extra_props", {}) if bind else {})
+            extra.pop("allow-inhibiting", None)
+            extra.pop("cooldown-ms", None)
+            extra.pop("hotkey-overlay-title", None)
+            if not inhibit_row.get_active():
+                extra["allow-inhibiting"] = False
+            if int(cooldown_row.get_value()) > 0:
+                extra["cooldown-ms"] = int(cooldown_row.get_value())
+            if hide_row.get_active():
+                extra["hotkey-overlay-title"] = None
+            elif overlay_row.get_text().strip():
+                extra["hotkey-overlay-title"] = overlay_row.get_text().strip()
+
             new_bind = _make_bind(
                 keysym,
                 action,
                 new_args,
                 locked_row.get_active(),
                 repeat_row.get_active(),
-                bind.get("extra_props", {}) if bind else {},
+                extra,
                 node=bind.get("_node") if bind else None,
+                action_props=new_action_props,
             )
             if idx >= 0:
                 self._binds[idx] = new_bind
