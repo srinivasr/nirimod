@@ -833,29 +833,35 @@ class KeyboardVisualizer(Gtk.Box):
         box.set_margin_top(2)
         box.set_opacity(0.65)
 
-        def _chip(rgba_css: str, text: str) -> Gtk.Box:
+        def _chip(rgba: tuple[float, float, float, float], text: str) -> Gtk.Box:
             hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            swatch = Gtk.Box()
-            swatch.set_size_request(12, 12)
-            swatch.add_css_class("nm-kb-swatch")
+            swatch = Gtk.DrawingArea()
+            swatch.set_content_width(12)
+            swatch.set_content_height(12)
+            swatch.set_valign(Gtk.Align.CENTER)
 
-            attrs = Gtk.CssProvider()
-            attrs.load_from_data(
-                f".nm-kb-swatch {{ background: {rgba_css}; border-radius: 3px; }}".encode()
-            )
-            swatch.get_style_context().add_provider(
-                attrs, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-            )
+            def _draw(_area, cr, w, h, c=rgba):
+                r = 3.0
+                cr.new_sub_path()
+                cr.arc(w - r, r, r, -math.pi / 2, 0)
+                cr.arc(w - r, h - r, r, 0, math.pi / 2)
+                cr.arc(r, h - r, r, math.pi / 2, math.pi)
+                cr.arc(r, r, r, math.pi, 3 * math.pi / 2)
+                cr.close_path()
+                cr.set_source_rgba(*c)
+                cr.fill()
+
+            swatch.set_draw_func(_draw)
             lbl = Gtk.Label(label=text)
             lbl.add_css_class("caption")
             hb.append(swatch)
             hb.append(lbl)
             return hb
 
-        box.append(_chip("rgba(147, 51, 234, 0.7)", "Bound"))
-        box.append(_chip("rgba(192, 97, 203, 1.0)", "Search match"))
-        box.append(_chip("rgba(168, 85, 247, 1.0)", "Selected"))
-        box.append(_chip("rgba(24, 24, 27, 1.0)", "Unbound"))
+        box.append(_chip((147 / 255, 51 / 255, 234 / 255, 0.7), "Bound"))
+        box.append(_chip((192 / 255, 97 / 255, 203 / 255, 1.0), "Search match"))
+        box.append(_chip((168 / 255, 85 / 255, 247 / 255, 1.0), "Selected"))
+        box.append(_chip((24 / 255, 24 / 255, 27 / 255, 1.0), "Unbound"))
         return box
 
 

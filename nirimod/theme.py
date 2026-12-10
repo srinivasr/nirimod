@@ -112,12 +112,28 @@ headerbar,
 }
 
 /* --- Content Cards --- */
-.nm-card,
-preferencesgroup > box {
+.nm-card {
     background-color: @card_bg_color;
     border: 1px solid @nm_border;
     border-radius: 12px;
     padding: 4px;
+}
+
+preferencesgroup > box > box.header {
+    margin-bottom: 6px;
+    padding: 0 2px;
+}
+
+preferencesgroup > box > box.header label.heading {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: @window_fg_color;
+}
+
+preferencesgroup > box > box.header label.body {
+    font-size: 13px;
+    color: rgba(232, 232, 237, 0.62);
 }
 
 row {
