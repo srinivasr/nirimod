@@ -2,6 +2,10 @@
 
 import unittest
 
+import pytest
+
+pytest.importorskip("gi")
+
 from nirimod.kdl_parser import parse_kdl, write_kdl
 from nirimod.pages.bindings import (
     NIRI_ACTIONS,
