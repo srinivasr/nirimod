@@ -367,9 +367,14 @@ class AppearancePage(BasePage):
         for color_key, color_label in [
             ("active-color", "Active Color"),
             ("inactive-color", "Inactive Color"),
+            ("urgent-color", "Urgent Color"),
         ]:
             c_str = node.child_arg(color_key) or (
-                "#7fc8ff" if "active" in color_key else "#202020"
+                "#9b0000"
+                if color_key == "urgent-color"
+                else "#7fc8ff"
+                if color_key == "active-color"
+                else "#202020"
             )
             c_row = Adw.ActionRow(title=color_label)
             c_btn = Gtk.ColorDialogButton(

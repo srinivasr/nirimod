@@ -15,7 +15,7 @@ from nirimod.column_display import (
     column_display_index,
     column_display_value,
 )
-from nirimod.pages.base import BasePage
+from nirimod.pages.base import BasePage, make_color_row
 
 
 CENTER_OPTIONS = ["never", "always", "on-overflow"]
@@ -90,13 +90,29 @@ class LayoutPage(BasePage):
         )
         basic_grp.add(prefer_csd_row)
 
-        bg_color_val = str(layout.child_arg("background-color") or "transparent")
-        bg_row = Adw.EntryRow(title="Background Color (e.g. transparent, #000000)")
-        bg_row.set_text(bg_color_val)
-        bg_row.set_show_apply_button(True)
-        bg_row.connect(
-            "apply",
-            lambda r: self._set_layout("background-color", r.get_text().strip()),
+        self._flag_row(
+            basic_grp,
+            "Always Center Single Column",
+            ("layout",),
+            "always-center-single-column",
+            subtitle="Center a lone column even when center-focused-column is never",
+        )
+        self._flag_row(
+            basic_grp,
+            "Empty Workspace Above First",
+            ("layout",),
+            "empty-workspace-above-first",
+            subtitle="Keep an empty workspace above the first one",
+        )
+
+        bg_color_val = layout.child_arg("background-color")
+        bg_row = make_color_row(
+            "Background Color",
+            bg_color_val,
+            lambda hx: self._set_or_clear_layout_bg(hx),
+            default_hex="#00000000",
+            allow_clear=True,
+            on_clear=lambda: self._set_or_clear_layout_bg(""),
         )
         basic_grp.add(bg_row)
 
@@ -183,7 +199,7 @@ class LayoutPage(BasePage):
         struts_node = layout.get_child("struts")
         for side in ["left", "right", "top", "bottom"]:
             val = int(struts_node.child_arg(side) or 0) if struts_node else 0
-            adj = Gtk.Adjustment(value=val, lower=0, upper=500, step_increment=4)
+            adj = Gtk.Adjustment(value=val, lower=-500, upper=500, step_increment=4)
             row = Adw.SpinRow(title=side.capitalize(), adjustment=adj, digits=0)
 
             row._last_val = val
@@ -197,6 +213,187 @@ class LayoutPage(BasePage):
             row.connect("notify::value", _on_strut_changed)
             struts_grp.add(row)
         content.append(struts_grp)
+
+        self._build_height_presets(content, layout)
+        self._build_tab_indicator(content)
+        self._build_insert_hint(content)
+
+    _TAB_POSITIONS = ["left", "right", "top", "bottom"]
+
+    def _build_tab_indicator(self, content):
+        path = ("layout", "tab-indicator")
+        grp = Adw.PreferencesGroup(
+            title="Tab Indicator",
+            description="Indicator next to columns in tabbed display mode",
+        )
+        en_row = self._flag_row(grp, "Enable", path, "off", invert=True)
+        deps = [
+            self._flag_row(grp, "Hide When Single Tab", path, "hide-when-single-tab"),
+            self._flag_row(
+                grp,
+                "Place Within Column",
+                path,
+                "place-within-column",
+                subtitle="Include the indicator in column sizing",
+            ),
+            self._combo_row(grp, "Position", path, "position", self._TAB_POSITIONS),
+            self._spin_row(grp, "Gap (px)", path, "gap", 5, -100, 200),
+            self._spin_row(grp, "Width (px)", path, "width", 4, 1, 100),
+            self._spin_row(
+                grp, "Gaps Between Tabs (px)", path, "gaps-between-tabs", 0, 0, 100
+            ),
+            self._spin_row(grp, "Corner Radius (px)", path, "corner-radius", 0, 0, 100),
+        ]
+
+        node = self._lookup(path)
+        length = node.get_child("length") if node else None
+        cur = length.props.get("total-proportion", 0.5) if length else 0.5
+        try:
+            cur = float(cur)
+        except (TypeError, ValueError):
+            cur = 0.5
+        adj = Gtk.Adjustment(value=cur, lower=0.05, upper=1.0, step_increment=0.05)
+        len_row = Adw.SpinRow(
+            title="Length (proportion of window)", adjustment=adj, digits=2
+        )
+        len_row._last_val = cur
+
+        def _len_changed(r, _):
+            v = round(r.get_value(), 2)
+            if v == r._last_val:
+                return
+            r._last_val = v
+            tab = find_or_create(self._nodes, *path)
+            ln = tab.get_child("length")
+            if ln is None:
+                ln = KdlNode("length")
+                ln.leading_trivia = "\n"
+                tab.children.append(ln)
+            ln.args = []
+            ln.props = {"total-proportion": v}
+            self._commit("tab-indicator length")
+
+        len_row.connect("notify::value", _len_changed)
+        grp.add(len_row)
+        deps.append(len_row)
+
+        deps.extend(
+            [
+                self._color_row(grp, "Active Color", path, "active-color", "#7fc8ff"),
+                self._color_row(
+                    grp, "Inactive Color", path, "inactive-color", "#505050"
+                ),
+                self._color_row(grp, "Urgent Color", path, "urgent-color", "#9b0000"),
+            ]
+        )
+
+        def _sync_tab_sens(*_):
+            on = en_row.get_active()
+            for r in deps:
+                r.set_sensitive(on)
+
+        _sync_tab_sens()
+        en_row.connect("notify::active", _sync_tab_sens)
+        content.append(grp)
+
+    def _build_insert_hint(self, content):
+        path = ("layout", "insert-hint")
+        grp = Adw.PreferencesGroup(
+            title="Insert Hint",
+            description="Hint shown where a window lands during an interactive move",
+        )
+        en_row = self._flag_row(grp, "Enable", path, "off", invert=True)
+        color_row = self._color_row(grp, "Color", path, "color", "#ffc87f80")
+        color_row.set_sensitive(en_row.get_active())
+        en_row.connect(
+            "notify::active", lambda r, _: color_row.set_sensitive(r.get_active())
+        )
+        content.append(grp)
+
+    def _build_height_presets(self, content, layout):
+        grp = Adw.PreferencesGroup(
+            title="Preset Window Heights",
+            description="Cycled through by switch-preset-window-height",
+        )
+        node = layout.get_child("preset-window-heights")
+        entries: list[tuple[str, float]] = []
+        if node:
+            for c in node.children:
+                if c.name in ("proportion", "fixed") and c.args:
+                    try:
+                        entries.append((c.name, float(c.args[0])))
+                    except (TypeError, ValueError):
+                        pass
+        self._height_entries: list[tuple[str, Gtk.SpinButton]] = []
+        for kind, val in entries or [
+            ("proportion", 0.333),
+            ("proportion", 0.5),
+            ("proportion", 0.667),
+        ]:
+            self._add_height_row(grp, kind, val)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        add_prop = Gtk.Button(label="Add Proportion")
+        add_prop.add_css_class("flat")
+        add_prop.connect(
+            "clicked", lambda *_: self._add_height_row(grp, "proportion", 0.5, True)
+        )
+        add_fixed = Gtk.Button(label="Add Fixed")
+        add_fixed.add_css_class("flat")
+        add_fixed.connect(
+            "clicked", lambda *_: self._add_height_row(grp, "fixed", 720, True)
+        )
+        box.append(add_prop)
+        box.append(add_fixed)
+        grp.set_header_suffix(box)
+        content.append(grp)
+
+    def _add_height_row(self, grp, kind: str, val: float, save: bool = False):
+        is_prop = kind == "proportion"
+        adj = Gtk.Adjustment(
+            value=val,
+            lower=0.05 if is_prop else 50,
+            upper=1.0 if is_prop else 8000,
+            step_increment=0.05 if is_prop else 10,
+        )
+        spin = Gtk.SpinButton(adjustment=adj, digits=3 if is_prop else 0, climb_rate=1)
+        spin.set_valign(Gtk.Align.CENTER)
+        entry = (kind, spin)
+        self._height_entries.append(entry)
+
+        row = Adw.ActionRow(title="Proportion" if is_prop else "Fixed (px)")
+        spin.connect("value-changed", lambda *_: self._save_height_presets())
+
+        del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+        del_btn.set_valign(Gtk.Align.CENTER)
+        del_btn.add_css_class("flat")
+        del_btn.add_css_class("error")
+
+        def _on_delete(*_):
+            self._height_entries.remove(entry)
+            grp.remove(row)
+            self._save_height_presets()
+
+        del_btn.connect("clicked", _on_delete)
+        row.add_suffix(spin)
+        row.add_suffix(del_btn)
+        grp.add(row)
+        if save:
+            self._save_height_presets()
+
+    def _save_height_presets(self):
+        layout = find_or_create(self._nodes, "layout")
+        node = layout.get_child("preset-window-heights")
+        if node is None:
+            node = KdlNode("preset-window-heights")
+            layout.children.append(node)
+        new_children = []
+        for kind, spin in self._height_entries:
+            val = spin.get_value()
+            val = round(val, 5) if kind == "proportion" else int(val)
+            new_children.append(KdlNode(kind, args=[val]))
+        node.children = new_children
+        self._commit("preset window heights")
 
     def _add_preset_row(self, grp: Adw.PreferencesGroup, val: float):
         spin_adj = Gtk.Adjustment(value=val, lower=0.05, upper=1.0, step_increment=0.05)
@@ -260,6 +457,14 @@ class LayoutPage(BasePage):
         set_child_arg(layout, key, value)
         self._commit(f"layout {key}")
 
+    def _set_or_clear_layout_bg(self, color: str):
+        layout = find_or_create(self._nodes, "layout")
+        if color:
+            set_child_arg(layout, "background-color", color)
+        else:
+            remove_child(layout, "background-color")
+        self._commit("layout background-color")
+
     def _set_dcw_proportion(self, val: float):
         layout = find_or_create(self._nodes, "layout")
         dcw = layout.get_child("default-column-width")
@@ -284,7 +489,7 @@ class LayoutPage(BasePage):
         if struts is None:
             struts = KdlNode("struts")
             layout.children.append(struts)
-        if val > 0:
+        if val != 0:
             set_child_arg(struts, side, val)
         else:
             remove_child(struts, side)

@@ -14,13 +14,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from nirimod import niri_ipc
-from nirimod.kdl_parser import KdlNode, set_child_arg, safe_switch_connect
+from nirimod.kdl_parser import KdlNode, remove_child, set_child_arg, safe_switch_connect
 from nirimod.output_layout import (
     cascade_positions,
     flush_links,
     separate_overlaps,
 )
-from nirimod.pages.base import BasePage
+from nirimod.pages.base import BasePage, make_color_row
 
 if TYPE_CHECKING:
     from nirimod.window import NiriModWindow
@@ -717,7 +717,7 @@ class OutputsPage(BasePage):
             for m in modes
         ]
         mode_model = Gtk.StringList.new(mode_strs)
-        mode_row = Adw.ComboRow(title="Resolution &amp; Refresh Rate")
+        mode_row = Adw.ComboRow(title="Resolution and Refresh Rate")
         mode_row.set_model(mode_model)
         mode_idx = output.get("current_mode")
         cur_mode = (
@@ -791,12 +791,54 @@ class OutputsPage(BasePage):
             else False
         )
         vrr_row.set_active(vrr_val)
+
+        vrr_node = out_node.get_child("variable-refresh-rate") if out_node else None
+        vrr_demand_row = Adw.SwitchRow(
+            title="VRR Only On Demand",
+            subtitle="Enable VRR only while a window matching the variable-refresh-rate rule is shown",
+        )
+        vrr_demand_val = (
+            vrr_node is not None and vrr_node.props.get("on-demand") is True
+        )
+        vrr_demand_row.set_active(vrr_demand_val)
+        vrr_demand_row.set_sensitive(vrr_node is not None)
         safe_switch_connect(
-            vrr_row,
-            vrr_val,
-            lambda enabled: self._set_output_flag(
-                name, "variable-refresh-rate", enabled
-            ),
+            vrr_demand_row,
+            vrr_demand_val,
+            lambda enabled: self._set_vrr_on_demand(name, enabled),
+        )
+
+        def _on_vrr_toggled(enabled: bool):
+            self._set_output_flag(name, "variable-refresh-rate", enabled)
+            vrr_demand_row.set_sensitive(enabled)
+            if not enabled:
+                vrr_demand_row._last_active = False
+                vrr_demand_row.set_active(False)
+
+        safe_switch_connect(vrr_row, vrr_val, _on_vrr_toggled)
+
+        focus_row = Adw.SwitchRow(
+            title="Focus at Startup",
+            subtitle="Focus this output when niri starts (niri ≥ 25.05)",
+        )
+        focus_val = (
+            (out_node.get_child("focus-at-startup") is not None) if out_node else False
+        )
+        focus_row.set_active(focus_val)
+        safe_switch_connect(
+            focus_row,
+            focus_val,
+            lambda enabled: self._set_output_flag(name, "focus-at-startup", enabled),
+        )
+
+        backdrop_val = out_node.child_arg("backdrop-color") if out_node else None
+        backdrop_row = make_color_row(
+            "Backdrop Color",
+            backdrop_val,
+            lambda hx: self._set_output_backdrop(name, hx),
+            default_hex="#181818",
+            allow_clear=True,
+            on_clear=lambda: self._set_output_backdrop(name, ""),
         )
 
         off_row = Adw.SwitchRow(title="Disable Output")
@@ -816,6 +858,9 @@ class OutputsPage(BasePage):
             pos_x_row,
             pos_y_row,
             vrr_row,
+            vrr_demand_row,
+            focus_row,
+            backdrop_row,
             off_row,
         ]:
             grp.add(r)
@@ -1006,6 +1051,26 @@ class OutputsPage(BasePage):
         self._commit_outputs("output position")
         if self._canvas:
             self._canvas.queue_draw()
+
+    def _set_vrr_on_demand(self, name: str, enabled: bool):
+        out_node = self._get_or_create_out_node(name)
+        node = out_node.get_child("variable-refresh-rate")
+        if node is None:
+            return
+        if enabled:
+            node.props["on-demand"] = True
+        else:
+            node.props.pop("on-demand", None)
+        self._commit("output variable-refresh-rate on-demand")
+
+    def _set_output_backdrop(self, name: str, color: str):
+        out_node = self._get_or_create_out_node(name)
+        color = color.strip()
+        if color:
+            set_child_arg(out_node, "backdrop-color", color)
+        else:
+            remove_child(out_node, "backdrop-color")
+        self._commit("output backdrop-color")
 
     def _set_output_flag(self, name: str, flag: str, enabled: bool):
         from nirimod.kdl_parser import set_node_flag

@@ -90,6 +90,54 @@ class GesturesPage(BasePage):
         hc_grp.add(hc_expander)
         content.append(hc_grp)
 
+        # ── Drag-and-drop edge scrolling ──────────────────────────────────────
+        dnd_view_grp = Adw.PreferencesGroup(
+            title="Edge Scroll While Dragging",
+            description="Scroll the tiling view when dragging against a monitor edge",
+        )
+        view_path = ("gestures", "dnd-edge-view-scroll")
+        self._spin_row(
+            dnd_view_grp, "Trigger Width (px)", view_path, "trigger-width", 30, 1, 500
+        )
+        self._spin_row(
+            dnd_view_grp, "Delay (ms)", view_path, "delay-ms", 100, 0, 2000, step=10
+        )
+        self._spin_row(
+            dnd_view_grp,
+            "Max Speed (px/s)",
+            view_path,
+            "max-speed",
+            1500,
+            100,
+            10000,
+            step=100,
+        )
+        content.append(dnd_view_grp)
+
+        dnd_ws_grp = Adw.PreferencesGroup(
+            title="Edge Scroll Workspaces in Overview",
+            description="Scroll workspaces when dragging against a monitor edge (niri ≥ 25.05)",
+        )
+        ws_path = ("gestures", "dnd-edge-workspace-switch")
+        self._spin_row(
+            dnd_ws_grp, "Trigger Height (px)", ws_path, "trigger-height", 50, 1, 500
+        )
+        self._spin_row(
+            dnd_ws_grp, "Delay (ms)", ws_path, "delay-ms", 100, 0, 2000, step=10
+        )
+        self._spin_row(
+            dnd_ws_grp,
+            "Max Speed",
+            ws_path,
+            "max-speed",
+            1500,
+            100,
+            10000,
+            step=100,
+            subtitle="1500 is one screen height per second",
+        )
+        content.append(dnd_ws_grp)
+
         # ── Hotkey Overlay ────────────────────────────────────────────────────
         hko_grp = Adw.PreferencesGroup(title="Hotkey Overlay")
         hko_node = next((n for n in nodes if n.name == "hotkey-overlay"), None)
@@ -104,20 +152,49 @@ class GesturesPage(BasePage):
         skip_row.set_active(skip_initial)
         safe_switch_connect(skip_row, skip_initial, self._set_skip_hotkey_overlay)
         hko_grp.add(skip_row)
+        self._flag_row(
+            hko_grp,
+            "Hide Unbound Actions",
+            ("hotkey-overlay",),
+            "hide-not-bound",
+            subtitle="Only list the hardcoded actions that have a key bound",
+        )
         content.append(hko_grp)
 
         # ── Screenshots ───────────────────────────────────────────────────────
         ss_grp = Adw.PreferencesGroup(
             title="Screenshots", description="Path template for saved screenshots"
         )
-        cur_path = next(
-            (n.args[0] for n in nodes if n.name == "screenshot-path" and n.args),
-            "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png",
+        ss_node = next((n for n in nodes if n.name == "screenshot-path"), None)
+        ss_disabled = (
+            ss_node is not None and bool(ss_node.args) and ss_node.args[0] is None
+        )
+        cur_path = (
+            ss_node.args[0]
+            if ss_node and ss_node.args and ss_node.args[0] is not None
+            else "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
         )
         path_row = Adw.EntryRow(title="Save Path (strftime format)")
         path_row.set_text(str(cur_path))
         path_row.set_show_apply_button(True)
+        path_row.set_sensitive(not ss_disabled)
         path_row.connect("apply", lambda r: self._set_screenshot_path(r.get_text()))
+
+        save_ss_row = Adw.SwitchRow(
+            title="Save Screenshots to Disk",
+            subtitle="Disable to set screenshot-path null (clipboard only)",
+        )
+        save_ss_row.set_active(not ss_disabled)
+
+        def _on_save_ss(enabled: bool):
+            path_row.set_sensitive(enabled)
+            if enabled:
+                self._set_screenshot_path(path_row.get_text())
+            else:
+                self._set_screenshot_path_null()
+
+        safe_switch_connect(save_ss_row, not ss_disabled, _on_save_ss)
+        ss_grp.add(save_ss_row)
         ss_grp.add(path_row)
         content.append(ss_grp)
 
@@ -138,7 +215,58 @@ class GesturesPage(BasePage):
             ws_shadow_row, ws_shadow_initial, self._set_overview_ws_shadow
         )
         ov_grp.add(ws_shadow_row)
+        self._spin_row(
+            ov_grp,
+            "Zoom",
+            ("overview",),
+            "zoom",
+            0.5,
+            0.05,
+            0.75,
+            step=0.05,
+            digits=2,
+            subtitle="How far workspaces zoom out; lower is smaller",
+        )
+        self._color_row(
+            ov_grp, "Backdrop Color", ("overview",), "backdrop-color", "#262626"
+        )
         content.append(ov_grp)
+
+        # ── Clipboard / notifications / Xwayland ──────────────────────────────
+        sys_grp = Adw.PreferencesGroup(title="System")
+        self._flag_row(
+            sys_grp,
+            "Disable Primary Selection",
+            ("clipboard",),
+            "disable-primary",
+            subtitle="Turn off middle-click paste (applies to newly started apps)",
+        )
+        self._flag_row(
+            sys_grp,
+            "Hide Config Error Notification",
+            ("config-notification",),
+            "disable-failed",
+            subtitle="Don't show the notification when the config fails to load",
+        )
+        xway_row = self._flag_row(
+            sys_grp,
+            "Xwayland Satellite",
+            ("xwayland-satellite",),
+            "off",
+            subtitle="Integrated X11 support (niri ≥ 25.08)",
+            invert=True,
+        )
+        xway_path_row = self._entry_row(
+            sys_grp,
+            "Xwayland Satellite Path",
+            ("xwayland-satellite",),
+            "path",
+        )
+        xway_path_row.set_sensitive(xway_row.get_active())
+        xway_row.connect(
+            "notify::active", lambda r, _: xway_path_row.set_sensitive(r.get_active())
+        )
+        content.append(sys_grp)
 
     # ── Mutation methods ──────────────────────────────────────────────────────
 
@@ -184,6 +312,15 @@ class GesturesPage(BasePage):
         elif existing:
             nodes.remove(existing)
         self._commit("screenshot-path")
+
+    def _set_screenshot_path_null(self):
+        nodes = self._nodes
+        existing = next((n for n in nodes if n.name == "screenshot-path"), None)
+        if existing:
+            existing.args = [None]
+        else:
+            nodes.append(KdlNode("screenshot-path", args=[None]))
+        self._commit("screenshot-path null")
 
     def _set_overview_ws_shadow(self, enabled: bool):
         ov = find_or_create(self._nodes, "overview")

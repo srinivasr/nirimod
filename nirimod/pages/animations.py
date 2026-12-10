@@ -76,8 +76,13 @@ ANIM_GROUPS = [
         "Interface",
         [
             ("overview-open-close", "Overview Open/Close", "view-app-grid-symbolic"),
-            ("overview-screenshot", "Overview Screenshot", "camera-photo-symbolic"),
+            ("recent-windows-close", "Recent Windows Close", "view-list-symbolic"),
             ("screenshot-ui-open", "Screenshot UI Open", "camera-photo-symbolic"),
+            (
+                "exit-confirmation-open-close",
+                "Exit Confirmation",
+                "system-log-out-symbolic",
+            ),
             (
                 "config-notification-open-close",
                 "Config Notification",
@@ -492,7 +497,9 @@ class AnimationsPage(BasePage):
             subtitle="You are currently using a preset. Switch back to use your custom animation settings.",
         )
         self._custom_switch_row.add_css_class("property")
-        self._custom_switch_row.set_icon_name("emblem-important-symbolic")
+        self._custom_switch_row.add_prefix(
+            Gtk.Image.new_from_icon_name("emblem-important-symbolic")
+        )
         switch_btn = Gtk.Button(label="Switch to Custom")
         switch_btn.add_css_class("suggested-action")
         switch_btn.add_css_class("pill")
@@ -515,7 +522,9 @@ class AnimationsPage(BasePage):
             title="Enable Animations",
             subtitle="Toggle all desktop animations on or off",
         )
-        off_row.set_icon_name("media-playback-start-symbolic")
+        off_row.add_prefix(
+            Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
+        )
         off_row.set_active(anim_node.get_child("off") is None)
         off_row.connect(
             "notify::active", lambda r, _: self._toggle_all(not r.get_active())
@@ -532,7 +541,9 @@ class AnimationsPage(BasePage):
             adjustment=slowdown_adj,
             digits=1,
         )
-        slowdown_row.set_icon_name("preferences-system-time-symbolic")
+        slowdown_row.add_prefix(
+            Gtk.Image.new_from_icon_name("preferences-system-time-symbolic")
+        )
         slowdown_row._last_val = slowdown_val
 
         def _on_slowdown_changed(r, _):
@@ -1144,7 +1155,7 @@ class AnimationsPage(BasePage):
         self, key: str, label: str, icon_name: str, anim_node: KdlNode
     ) -> Adw.ExpanderRow:
         grp = Adw.ExpanderRow(title=label)
-        grp.set_icon_name(icon_name)
+        grp.add_prefix(Gtk.Image.new_from_icon_name(icon_name))
         grp.add_css_class("nm-expander")
         an = anim_node.get_child(key)
 
@@ -1185,6 +1196,8 @@ class AnimationsPage(BasePage):
         if curve_node and len(curve_node.args) >= 5:
             vals = " ".join(str(v) for v in curve_node.args[1:])
             current_curve = f"cubic-bezier {vals}"
+        elif curve_node and curve_node.args:
+            current_curve = str(curve_node.args[0])
         elif easing and easing.child_arg("bezier"):
             current_curve = f"bezier {easing.child_arg('bezier')}"
         elif easing and easing.args:

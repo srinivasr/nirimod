@@ -21,6 +21,7 @@ ACCEL_PROFILES = ["default", "flat", "adaptive"]
 SCROLL_METHODS_TP = ["two-finger", "edge", "on-button-down", "no-scroll"]
 SCROLL_METHODS_MOUSE = ["default", "no-scroll", "on-button-down"]
 CLICK_METHODS = ["button-areas", "clickfinger"]
+MOD_KEYS = ["Super", "Alt", "Ctrl", "Shift", "Mod3", "Mod5"]
 
 
 class InputPage(BasePage):
@@ -48,6 +49,7 @@ class InputPage(BasePage):
             ("model", "Model", ""),
             ("options", "Options", "e.g. grp:win_space_toggle"),
             ("rules", "Rules", ""),
+            ("file", "Keymap File", "e.g. ~/.config/keymap.xkb"),
         ]
         self._xkb_entries: dict[str, Adw.EntryRow] = {}
         for key, title, ph in fields:
@@ -156,7 +158,7 @@ class InputPage(BasePage):
         safe_switch_connect(
             warp_row,
             warp_init,
-            lambda enabled: self._toggle_input_flag("warp-mouse-to-focus", enabled),
+            self._toggle_warp_mouse,
         )
         focus_grp.add(warp_row)
 
@@ -445,6 +447,40 @@ class InputPage(BasePage):
         )
         tr_expander.add_row(tr_sm_row)
 
+        tr_btn_val = int(tr_node.child_arg("scroll-button", 273))
+        tr_btn_adj = Gtk.Adjustment(
+            value=tr_btn_val, lower=1, upper=1000, step_increment=1
+        )
+        tr_btn_row = Adw.SpinRow(
+            title="Scroll Button Code",
+            subtitle="273 = right / middle-area button (used with 'on-button-down')",
+            adjustment=tr_btn_adj,
+            digits=0,
+        )
+        tr_btn_row._last_val = tr_btn_val
+
+        def _on_tr_btn_changed(r, _):
+            v = int(r.get_value())
+            if v != getattr(r, "_last_val", None):
+                r._last_val = v
+                self._set_tr("scroll-button", v)
+
+        tr_btn_row.connect("notify::value", _on_tr_btn_changed)
+        tr_expander.add_row(tr_btn_row)
+
+        tr_lock = Adw.SwitchRow(
+            title="Scroll Button Lock",
+            subtitle="Press once to toggle scrolling instead of holding",
+        )
+        trl_init = tr_node.get_child("scroll-button-lock") is not None
+        tr_lock.set_active(trl_init)
+        safe_switch_connect(
+            tr_lock,
+            trl_init,
+            lambda enabled: self._set_tr_flag("scroll-button-lock", enabled),
+        )
+        tr_expander.add_row(tr_lock)
+
         tr_grp = Adw.PreferencesGroup()
         tr_grp.add(tr_expander)
         content.append(tr_grp)
@@ -490,7 +526,213 @@ class InputPage(BasePage):
         theme_row.set_show_apply_button(True)
         theme_row.connect("apply", lambda r: self._set_cursor_theme(r.get_text()))
         cursor_grp.add(theme_row)
+        self._flag_row(
+            cursor_grp,
+            "Hide When Typing",
+            ("cursor",),
+            "hide-when-typing",
+            subtitle="Hide the cursor while pressing keys",
+        )
         content.append(cursor_grp)
+
+        self._build_general_group(content)
+        self._build_extra_devices(content)
+
+    def _build_general_group(self, content):
+        grp = Adw.PreferencesGroup(
+            title="General", description="Modifier keys, layouts and power key"
+        )
+        self._combo_row(
+            grp,
+            "Mod Key",
+            ("input",),
+            "mod-key",
+            MOD_KEYS,
+            default_label="Default (Super on TTY)",
+            subtitle="What the Mod key means in key bindings (niri ≥ 25.05)",
+        )
+        self._combo_row(
+            grp,
+            "Mod Key (Nested)",
+            ("input",),
+            "mod-key-nested",
+            MOD_KEYS,
+            default_label="Default (Alt in a window)",
+            subtitle="Mod key when niri runs as a nested window",
+        )
+        self._combo_row(
+            grp,
+            "Track Layout",
+            ("input", "keyboard"),
+            "track-layout",
+            ["global", "window"],
+            default_label="global",
+            subtitle="Remember the keyboard layout globally or per window",
+        )
+        self._flag_row(
+            grp,
+            "Disable Power Key Handling",
+            ("input",),
+            "disable-power-key-handling",
+            subtitle="Let another daemon (e.g. logind, a launcher) handle the power key",
+        )
+        content.append(grp)
+
+        wmode_grp = Adw.PreferencesGroup(title="Warp Mouse Mode")
+        ip = self._lookup(("input",))
+        wnode = ip.get_child("warp-mouse-to-focus") if ip else None
+        wmodes = ["center-xy", "center-xy-always"]
+        labels = ["Separate X / Y (default)", "Center", "Center, always"]
+        wrow = Adw.ComboRow(
+            title="Warp Mode",
+            subtitle="Only used while Warp Mouse to Focus is enabled",
+            model=Gtk.StringList.new(labels),
+        )
+        cur_mode = wnode.props.get("mode") if wnode else None
+        wrow.set_selected(wmodes.index(cur_mode) + 1 if cur_mode in wmodes else 0)
+        wrow._last_sel = wrow.get_selected()
+        wrow.set_sensitive(wnode is not None)
+        self._wmode_row = wrow
+
+        def _on_warp_mode(r, _):
+            sel = r.get_selected()
+            if sel == r._last_sel:
+                return
+            r._last_sel = sel
+            ip_cur = self._lookup(("input",))
+            node = ip_cur.get_child("warp-mouse-to-focus") if ip_cur else None
+            if node is None:
+                return
+            if sel == 0:
+                node.props.pop("mode", None)
+            else:
+                node.props["mode"] = wmodes[sel - 1]
+            self._commit("warp-mouse-to-focus mode")
+
+        wrow.connect("notify::selected", _on_warp_mode)
+        wmode_grp.add(wrow)
+        content.append(wmode_grp)
+
+    def _build_extra_devices(self, content):
+        """Trackball, tablet, touch screen and extra touchpad/mouse options."""
+        grp = Adw.PreferencesGroup(title="More Devices")
+
+        def pointing_expander(title, dev, extra=None, scroll_methods=None):
+            exp = Adw.ExpanderRow(title=title)
+            exp.add_css_class("nm-expander")
+            path = ("input", dev)
+            self._flag_row(
+                exp, "Disable Device", path, "off", subtitle="Ignore all events"
+            )
+            self._flag_row(exp, "Natural Scroll", path, "natural-scroll")
+            self._flag_row(exp, "Left Handed", path, "left-handed")
+            self._flag_row(exp, "Middle Click Emulation", path, "middle-emulation")
+            self._spin_row(
+                exp, "Accel Speed", path, "accel-speed", 0.0, -1.0, 1.0, 0.05, 2
+            )
+            self._combo_row(
+                exp, "Accel Profile", path, "accel-profile", ["adaptive", "flat"]
+            )
+            self._combo_row(
+                exp,
+                "Scroll Method",
+                path,
+                "scroll-method",
+                scroll_methods or SCROLL_METHODS_TP,
+            )
+            self._spin_row(
+                exp,
+                "Scroll Button",
+                path,
+                "scroll-button",
+                273,
+                1,
+                1000,
+                subtitle="libinput button code for on-button-down scrolling",
+            )
+            self._flag_row(
+                exp,
+                "Scroll Button Lock",
+                path,
+                "scroll-button-lock",
+                subtitle="Press once to start scrolling, again to stop",
+            )
+            if extra:
+                extra(exp, path)
+            return exp
+
+        grp.add(pointing_expander("Trackball", "trackball"))
+
+        def tablet_extra(exp, path):
+            self._flag_row(exp, "Left Handed", path, "left-handed")
+            self._entry_row(exp, "Map to Output (e.g. eDP-1)", path, "map-to-output")
+            self._flag_row(
+                exp,
+                "Map to Focused Output",
+                path,
+                "map-to-focused-output",
+                subtitle="Takes precedence over Map to Output (niri ≥ 26.04)",
+            )
+
+        tablet = Adw.ExpanderRow(title="Tablet")
+        tablet.add_css_class("nm-expander")
+        self._flag_row(tablet, "Disable Device", ("input", "tablet"), "off")
+        tablet_extra(tablet, ("input", "tablet"))
+        grp.add(tablet)
+
+        touch = Adw.ExpanderRow(title="Touchscreen")
+        touch.add_css_class("nm-expander")
+        self._flag_row(touch, "Disable Device", ("input", "touch"), "off")
+        self._entry_row(
+            touch, "Map to Output (e.g. eDP-1)", ("input", "touch"), "map-to-output"
+        )
+        grp.add(touch)
+
+        extras = Adw.ExpanderRow(
+            title="Touchpad and Mouse Extras",
+            subtitle="Scroll speed, tap button map, disabling",
+        )
+        extras.add_css_class("nm-expander")
+        self._flag_row(extras, "Disable Touchpad", ("input", "touchpad"), "off")
+        self._combo_row(
+            extras,
+            "Touchpad Tap Button Map",
+            ("input", "touchpad"),
+            "tap-button-map",
+            ["left-right-middle", "left-middle-right"],
+        )
+        self._spin_row(
+            extras,
+            "Touchpad Scroll Factor",
+            ("input", "touchpad"),
+            "scroll-factor",
+            1.0,
+            -10.0,
+            10.0,
+            0.1,
+            2,
+        )
+        self._flag_row(
+            extras,
+            "Touchpad Scroll Button Lock",
+            ("input", "touchpad"),
+            "scroll-button-lock",
+        )
+        self._flag_row(extras, "Disable Mouse", ("input", "mouse"), "off")
+        self._spin_row(
+            extras,
+            "Mouse Scroll Factor",
+            ("input", "mouse"),
+            "scroll-factor",
+            1.0,
+            -10.0,
+            10.0,
+            0.1,
+            2,
+        )
+        self._flag_row(extras, "Disable Trackpoint", ("input", "trackpoint"), "off")
+        grp.add(extras)
+        content.append(grp)
 
     def _get_kb_node(self):
         return find_or_create(self._nodes, "input", "keyboard")
@@ -550,6 +792,14 @@ class InputPage(BasePage):
     def _toggle_input_flag(self, key: str, enabled: bool):
         set_node_flag(self._get_input_node(), key, enabled)
         self._commit(f"input {key}")
+
+    def _toggle_warp_mouse(self, enabled: bool):
+        self._toggle_input_flag("warp-mouse-to-focus", enabled)
+        if hasattr(self, "_wmode_row"):
+            self._wmode_row.set_sensitive(enabled)
+            if not enabled:
+                self._wmode_row._last_sel = 0
+                self._wmode_row.set_selected(0)
 
     def _get_tp_node(self):
         return find_or_create(self._nodes, "input", "touchpad")

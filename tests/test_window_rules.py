@@ -28,6 +28,7 @@ from nirimod.pages.window_rules import (
     _make_floating_position_node,
     _make_size_node,
     _rule_summary,
+    _tri_state_node,
     _window_size_setting,
 )
 
@@ -53,6 +54,21 @@ class TestWindowRuleActions(unittest.TestCase):
         )
 
         self.assertTrue(_bool_action_active(rule, SCREENCAST_BLOCK_KEY))
+
+    def test_bool_action_active_respects_false_argument(self):
+        rule_false = KdlNode(
+            "layer-rule", children=[KdlNode("place-within-backdrop", args=[False])]
+        )
+        rule_true = KdlNode(
+            "layer-rule", children=[KdlNode("place-within-backdrop", args=[True])]
+        )
+        rule_bare = KdlNode("layer-rule", children=[KdlNode("place-within-backdrop")])
+        self.assertFalse(_bool_action_active(rule_false, "place-within-backdrop"))
+        self.assertTrue(_bool_action_active(rule_true, "place-within-backdrop"))
+        self.assertTrue(_bool_action_active(rule_bare, "place-within-backdrop"))
+        self.assertIsNone(_tri_state_node("place-within-backdrop", 0))
+        self.assertEqual(_tri_state_node("place-within-backdrop", 1).args, [True])
+        self.assertEqual(_tri_state_node("place-within-backdrop", 2).args, [False])
 
     def test_window_rule_size_default_writes_no_override(self):
         self.assertIsNone(_make_size_node("default-column-width", "default", None))
@@ -222,3 +238,60 @@ class TestWindowRuleActions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRuleEditorPreservation(unittest.TestCase):
+    def _rule(self, src: str) -> KdlNode:
+        from nirimod.kdl_parser import parse_kdl
+
+        return parse_kdl(src)[0]
+
+    def test_unmanaged_children_survive_edit(self):
+        from nirimod.pages.window_rules import (
+            _WINDOW_RULE_EDITOR_CHILDREN,
+            _carry_over_children,
+        )
+
+        rule = self._rule(
+            "window-rule {\n"
+            '    match app-id="a"\n'
+            '    match app-id="b"\n'
+            "    opacity 0.9\n"
+            "    shadow { on; }\n"
+            "    popups { opacity 0.5; }\n"
+            "    scroll-factor 2.0\n"
+            "}\n"
+        )
+        kept = [
+            c.name for c in _carry_over_children(rule, _WINDOW_RULE_EDITOR_CHILDREN)
+        ]
+        self.assertEqual(kept, ["match", "shadow", "popups"])
+
+    def test_new_properties_are_editor_managed(self):
+        from nirimod.pages.window_rules import (
+            BOOL_MATCH_LABELS,
+            NUM_ACTION_LABELS,
+            TRI_STATE_ACTION_LABELS,
+        )
+
+        for key in ("is-urgent", "is-window-cast-target", "is-active-in-column"):
+            self.assertIn(key, BOOL_MATCH_LABELS)
+        for key in ("baba-is-float", "tiled-state", "variable-refresh-rate"):
+            self.assertIn(key, TRI_STATE_ACTION_LABELS)
+        self.assertIn("scroll-factor", NUM_ACTION_LABELS)
+
+    def test_merge_blur_keeps_other_effects(self):
+        from nirimod.pages.window_rules import _merge_blur
+
+        effect = self._rule("background-effect {\n    xray true\n    noise 0.1\n}\n")
+        merged = _merge_blur(effect, True)
+        self.assertEqual([c.name for c in merged.children], ["blur", "xray", "noise"])
+        merged = _merge_blur(merged, False)
+        self.assertEqual([c.name for c in merged.children], ["xray", "noise"])
+
+    def test_merge_blur_drops_empty_effect(self):
+        from nirimod.pages.window_rules import _merge_blur
+
+        self.assertIsNone(_merge_blur(None, False))
+        effect = self._rule("background-effect {\n    blur true\n}\n")
+        self.assertIsNone(_merge_blur(effect, False))

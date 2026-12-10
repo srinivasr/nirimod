@@ -28,6 +28,9 @@ BOOL_MATCH_LABELS = {
     "is-active": "Is Active",
     "is-floating": "Is Floating",
     "is-focused": "Is Focused",
+    "is-active-in-column": "Is Active in Column",
+    "is-urgent": "Is Urgent",
+    "is-window-cast-target": "Is Screencast Target",
     "at-startup": "At Startup",
 }
 
@@ -40,12 +43,17 @@ TRI_STATE_ACTION_LABELS = {
     "open-maximized": "Open Maximized",
     "open-fullscreen": "Open Fullscreen",
     "open-floating": "Open Floating",
+    "open-maximized-to-edges": "Open Maximized to Edges",
+    "variable-refresh-rate": "Variable Refresh Rate",
+    "baba-is-float": "Float Animation (baba-is-float)",
+    "tiled-state": "Report Tiled State to App",
     "draw-border-with-background": "Draw Border with Background",
     "clip-to-geometry": "Clip to Geometry",
 }
 
 NUM_ACTION_LABELS = {
     "opacity": ("Opacity", 0.0, 1.0, 0.05, 2),
+    "scroll-factor": ("Scroll Factor", 0.0, 20.0, 0.1, 2),
     "geometry-corner-radius": ("Corner Radius (px)", 0, 40, 1, 0),
     "min-width": ("Min Width (px)", 0, 7680, 1, 0),
     "min-height": ("Min Height (px)", 0, 7680, 1, 0),
@@ -59,8 +67,15 @@ STR_ACTION_LABELS = {
 }
 
 LAYER_BOOL_ACTION_LABELS = {
-    "place-within-backdrop": "Place Within Backdrop",
     SCREENCAST_BLOCK_KEY: "Block from Screencast",
+}
+
+LAYER_TRI_STATE_ACTION_LABELS = {
+    "place-within-backdrop": ("Place Within Backdrop", ""),
+    "baba-is-float": (
+        "Float Animation (baba-is-float)",
+        "Make the surface bob with the layout, for fun",
+    ),
 }
 
 FLOATING_POSITION_PRESETS = [
@@ -113,11 +128,89 @@ WINDOW_SIZE_CONTROLS = {
 }
 
 
+# Children of a window-rule that the editor dialog rebuilds itself. Anything
+# else (shadow, focus-ring, border, popups, tab-indicator, ...) is carried over
+# untouched so editing a rule can't silently delete it.
+_WINDOW_RULE_EDITOR_CHILDREN = (
+    {
+        "match",
+        "exclude",
+        "default-column-width",
+        "default-window-height",
+        "default-column-display",
+        "default-floating-position",
+        "opacity",
+        "background-effect",
+        "block-out-from-screencast",
+        SCREENCAST_BLOCK_KEY,
+    }
+    | set(TRI_STATE_ACTION_LABELS)
+    | set(NUM_ACTION_LABELS)
+    | set(STR_ACTION_LABELS)
+)
+
+_LAYER_RULE_EDITOR_CHILDREN = {
+    "match",
+    "opacity",
+    "background-effect",
+    "block-out-from-screencast",
+    "baba-is-float",
+    SCREENCAST_BLOCK_KEY,
+    "place-within-backdrop",
+}
+
+LAYER_CHOICES = ["background", "bottom", "top", "overlay"]
+
+
+def _carry_over_children(
+    original: KdlNode | None, editor_children: set[str]
+) -> list[KdlNode]:
+    """Children of ``original`` the editor does not manage, plus any extra
+    ``match``/``exclude`` lines beyond the one ``get_child`` edits."""
+    if original is None:
+        return []
+    edited_match = original.get_child("match")
+    edited_exclude = original.get_child("exclude")
+    kept: list[KdlNode] = []
+    for child in original.children:
+        if child.name == "match":
+            if child is not edited_match:
+                kept.append(child)
+        elif child.name == "exclude":
+            if child is not edited_exclude:
+                kept.append(child)
+        elif child.name not in editor_children:
+            kept.append(child)
+    return kept
+
+
+def _merge_blur(original_effect: KdlNode | None, blur_on: bool) -> KdlNode | None:
+    """Set blur on a background-effect node, keeping xray/noise/saturation."""
+    if original_effect is None:
+        if not blur_on:
+            return None
+        effect = KdlNode("background-effect")
+        effect.children.append(KdlNode("blur", args=[True]))
+        return effect
+    children = [c for c in original_effect.children if c.name != "blur"]
+    if blur_on:
+        children.insert(0, KdlNode("blur", args=[True]))
+    if not children:
+        return None
+    return KdlNode(
+        original_effect.name,
+        args=list(original_effect.args),
+        props=dict(original_effect.props),
+        children=children,
+    )
+
+
 def _bool_action_active(rule: KdlNode | None, key: str) -> bool:
     if rule is None:
         return False
     if key != SCREENCAST_BLOCK_KEY:
-        return rule.get_child(key) is not None
+        node = rule.get_child(key)
+        return node is not None and (not node.args or node.args[0] is True)
 
     legacy = rule.get_child("block-out-from-screencast")
     if legacy is not None:
@@ -125,6 +218,41 @@ def _bool_action_active(rule: KdlNode | None, key: str) -> bool:
 
     node = rule.get_child(SCREENCAST_BLOCK_KEY)
     return node is not None and bool(node.args) and node.args[0] == "screencast"
+
+
+def _add_tri_state_row(
+    group: Adw.PreferencesGroup,
+    rule: KdlNode | None,
+    key: str,
+    label: str,
+    subtitle: str = "",
+) -> Adw.ComboRow:
+    """Add an Unset / True / False combo row populated from ``rule``."""
+    model = Gtk.StringList.new(["Unset", "True", "False"])
+    cr = Adw.ComboRow(title=label, model=model)
+    if subtitle:
+        cr.set_subtitle(subtitle)
+    val = None
+    if rule:
+        node = rule.get_child(key)
+        if node is not None:
+            if node.args:
+                arg = node.args[0]
+                val = not (arg is False or str(arg).lower() == "false")
+            else:
+                val = True
+    cr.set_selected(1 if val is True else 2 if val is False else 0)
+    group.add(cr)
+    return cr
+
+
+def _tri_state_node(key: str, selected: int) -> KdlNode | None:
+    """Build a boolean KdlNode for ``selected`` (1=True, 2=False, 0=Unset)."""
+    if selected == 1:
+        return KdlNode(key, args=[True])
+    if selected == 2:
+        return KdlNode(key, args=[False])
+    return None
 
 
 def _bool_action_node(key: str) -> KdlNode:
@@ -312,9 +440,14 @@ def _rule_summary(rule: KdlNode) -> tuple[str, str]:
 
 
 def _layer_rule_summary(rule: KdlNode) -> tuple[str, str]:
-    match_node = rule.get_child("match")
-    ns = str(match_node.props.get("namespace", "")) if match_node else ""
-    title = f"namespace: {ns}" if ns else "(any)"
+    matches = rule.get_children("match")
+    parts = []
+    for m in matches:
+        for k, v in m.props.items():
+            parts.append(f"{k}: {v}")
+        for a in m.args:
+            parts.append(str(a))
+    title = "  •  ".join(parts) if parts else "(any)"
     actions = []
     for c in rule.children:
         if c.name == "match":
@@ -432,7 +565,7 @@ class WindowRulesPage(BasePage):
         removed = rules[idx]
         self._nodes.remove(removed)
         self._commit("remove window rule")
-        self._rebuild()
+        self.refresh()
 
         # show a quick-undo toast
         t = Adw.Toast(title="Window rule deleted", button_label="Undo", timeout=5)
@@ -728,7 +861,7 @@ class WindowRulesPage(BasePage):
 
         # visibility & layout
         layout_grp = Adw.PreferencesGroup(
-            title="Layout & Visibility",
+            title="Layout and Visibility",
             description="Window-size overrides apply when a matching window opens.",
         )
 
@@ -757,28 +890,7 @@ class WindowRulesPage(BasePage):
 
         tri_state_rows: dict[str, Adw.ComboRow] = {}
         for key, label in TRI_STATE_ACTION_LABELS.items():
-            model = Gtk.StringList.new(["Unset", "True", "False"])
-            cr = Adw.ComboRow(title=label, model=model)
-            val = None
-            if rule:
-                node = rule.get_child(key)
-                if node is not None:
-                    if node.args:
-                        arg = node.args[0]
-                        if arg is False or str(arg).lower() == "false":
-                            val = False
-                        else:
-                            val = True
-                    else:
-                        val = True
-            if val is True:
-                cr.set_selected(1)
-            elif val is False:
-                cr.set_selected(2)
-            else:
-                cr.set_selected(0)
-            layout_grp.add(cr)
-            tri_state_rows[key] = cr
+            tri_state_rows[key] = _add_tri_state_row(layout_grp, rule, key, label)
 
         floating_position_controls = self._add_floating_position_controls(
             layout_grp, rule
@@ -793,7 +905,10 @@ class WindowRulesPage(BasePage):
         if rule:
             op_node = rule.get_child("opacity")
             if op_node and op_node.args:
-                op_val = float(op_node.args[0])
+                try:
+                    op_val = float(op_node.args[0])
+                except (TypeError, ValueError):
+                    op_val = 0.0
         op_adj = Gtk.Adjustment(value=op_val, lower=0.0, upper=1.0, step_increment=0.05)
         op_row = Adw.SpinRow(
             title="Opacity (0 = unset, 1 = fully opaque)", adjustment=op_adj, digits=2
@@ -827,9 +942,11 @@ class WindowRulesPage(BasePage):
             if rule:
                 cn = rule.get_child(key)
                 cur = cn.args[0] if cn and cn.args else 0
-            adj = Gtk.Adjustment(
-                value=float(cur), lower=lo, upper=hi, step_increment=step
-            )
+            try:
+                cur_num = float(cur)
+            except (TypeError, ValueError):
+                cur_num = 0.0
+            adj = Gtk.Adjustment(value=cur_num, lower=lo, upper=hi, step_increment=step)
             sr = Adw.SpinRow(title=label, adjustment=adj, digits=digits)
             dim_grp.add(sr)
             num_rows[key] = sr
@@ -876,48 +993,48 @@ class WindowRulesPage(BasePage):
             new_rule = KdlNode("window-rule")
             new_rule.leading_trivia = "\n"
 
-            # match node
+            # match node (preserve unmanaged match props if present)
+            orig_match = rule.get_child("match") if rule else None
             m = KdlNode("match")
-            has_match = False
+            if orig_match is not None:
+                m.props = dict(orig_match.props)
+            for k in ("app-id", "title", *BOOL_MATCH_LABELS):
+                m.props.pop(k, None)
             app_id_text = app_id_row.get_text().strip()
             if app_id_text:
                 m.props["app-id"] = KdlRawString(app_id_text)
-                has_match = True
             title_text = title_row.get_text().strip()
             if title_text:
                 m.props["title"] = KdlRawString(title_text)
-                has_match = True
             for key, cr in bool_match_rows.items():
                 sel = cr.get_selected()
                 if sel == 1:
                     m.props[key] = True
-                    has_match = True
                 elif sel == 2:
                     m.props[key] = False
-                    has_match = True
-            if has_match:
+            if m.props:
                 new_rule.children.append(m)
 
-            # exclude node
+            # exclude node (preserve unmanaged exclude props if present)
+            orig_exc = rule.get_child("exclude") if rule else None
             exc = KdlNode("exclude")
-            has_exc = False
+            if orig_exc is not None:
+                exc.props = dict(orig_exc.props)
+            for k in ("app-id", "title", *BOOL_MATCH_LABELS):
+                exc.props.pop(k, None)
             exc_app_id_text = exc_app_id_row.get_text().strip()
             if exc_app_id_text:
                 exc.props["app-id"] = KdlRawString(exc_app_id_text)
-                has_exc = True
             exc_title_text = exc_title_row.get_text().strip()
             if exc_title_text:
                 exc.props["title"] = KdlRawString(exc_title_text)
-                has_exc = True
             for key, cr in exc_bool_match_rows.items():
                 sel = cr.get_selected()
                 if sel == 1:
                     exc.props[key] = True
-                    has_exc = True
                 elif sel == 2:
                     exc.props[key] = False
-                    has_exc = True
-            if has_exc:
+            if exc.props:
                 new_rule.children.append(exc)
 
             # per-rule window sizing
@@ -946,11 +1063,9 @@ class WindowRulesPage(BasePage):
 
             # tri-state actions
             for key, cr in tri_state_rows.items():
-                sel = cr.get_selected()
-                if sel == 1:
-                    new_rule.children.append(KdlNode(key, args=[True]))
-                elif sel == 2:
-                    new_rule.children.append(KdlNode(key, args=[False]))
+                node = _tri_state_node(key, cr.get_selected())
+                if node is not None:
+                    new_rule.children.append(node)
 
             # opacity
             op = op_row.get_value()
@@ -959,10 +1074,12 @@ class WindowRulesPage(BasePage):
                 cn.args = [round(op, 2)]
                 new_rule.children.append(cn)
 
-            # blur
-            if blur_row.get_active():
-                be = KdlNode("background-effect")
-                be.children.append(KdlNode("blur", args=[True]))
+            # blur (keeps any xray/noise/saturation already on the rule)
+            be = _merge_blur(
+                rule.get_child("background-effect") if rule else None,
+                blur_row.get_active(),
+            )
+            if be is not None:
                 new_rule.children.append(be)
 
             # dimensions
@@ -970,7 +1087,8 @@ class WindowRulesPage(BasePage):
                 v = sr.get_value()
                 if v > 0:
                     cn = KdlNode(key)
-                    cn.args = [int(v)]
+                    digits = NUM_ACTION_LABELS[key][4]
+                    cn.args = [round(v, digits) if digits > 0 else int(v)]
                     new_rule.children.append(cn)
 
             # placement strings
@@ -980,6 +1098,10 @@ class WindowRulesPage(BasePage):
                     cn = KdlNode(key)
                     cn.args = [v]
                     new_rule.children.append(cn)
+
+            new_rule.children.extend(
+                _carry_over_children(rule, _WINDOW_RULE_EDITOR_CHILDREN)
+            )
 
             rules = self._get_rules()
             if rule_idx >= 0 and 0 <= rule_idx < len(rules):
@@ -993,7 +1115,7 @@ class WindowRulesPage(BasePage):
                 self._nodes.append(new_rule)
 
             self._commit("window rule")
-            self._rebuild()
+            self.refresh()
             dialog.close()
 
         save_btn.connect("clicked", _save)
@@ -1059,7 +1181,7 @@ class WindowRulesPage(BasePage):
             return
         self._nodes.remove(rules[idx])
         self._commit("remove layer rule")
-        self._rebuild_layer()
+        self.refresh()
 
         t = Adw.Toast(title="Layer rule deleted", button_label="Undo", timeout=5)
         t.connect("button-clicked", lambda *_: self._win._do_undo())
@@ -1085,6 +1207,16 @@ class WindowRulesPage(BasePage):
             str(match_node.props.get("namespace", "")) if match_node else ""
         )
         match_grp.add(ns_entry)
+
+        layer_row = Adw.ComboRow(
+            title="Layer",
+            subtitle="Only match surfaces on this layer",
+            model=Gtk.StringList.new(["Any"] + LAYER_CHOICES),
+        )
+        cur_layer = match_node.props.get("layer") if match_node else None
+        if cur_layer in LAYER_CHOICES:
+            layer_row.set_selected(LAYER_CHOICES.index(cur_layer) + 1)
+        match_grp.add(layer_row)
         prefs.add(match_grp)
 
         act_grp = Adw.PreferencesGroup(title="Actions")
@@ -1094,6 +1226,10 @@ class WindowRulesPage(BasePage):
             sr.set_active(_bool_action_active(rule, key))
             act_grp.add(sr)
             bool_rows[key] = sr
+
+        tri_rows: dict[str, Adw.ComboRow] = {}
+        for key, (label, subtitle) in LAYER_TRI_STATE_ACTION_LABELS.items():
+            tri_rows[key] = _add_tri_state_row(act_grp, rule, key, label, subtitle)
 
         blur_row = Adw.SwitchRow(title="Background Blur")
         has_blur = False
@@ -1139,22 +1275,41 @@ class WindowRulesPage(BasePage):
             new_rule = KdlNode("layer-rule")
             new_rule.leading_trivia = "\n"
             ns = ns_entry.get_text().strip()
+            layer_sel = layer_row.get_selected()
+            # Start from the original match so props we don't edit (e.g. at-startup) survive.
+            orig_match = rule.get_child("match") if rule else None
+            m = KdlNode("match")
+            if orig_match is not None:
+                m.props = dict(orig_match.props)
+            m.props.pop("namespace", None)
+            m.props.pop("layer", None)
             if ns:
-                m = KdlNode("match")
                 m.props["namespace"] = KdlRawString(ns)
+            if layer_sel > 0:
+                m.props["layer"] = LAYER_CHOICES[layer_sel - 1]
+            if m.props:
                 new_rule.children.append(m)
             for key, sr in bool_rows.items():
                 if sr.get_active():
                     new_rule.children.append(_bool_action_node(key))
-            if blur_row.get_active():
-                be = KdlNode("background-effect")
-                be.children.append(KdlNode("blur", args=[True]))
+            for key, cr in tri_rows.items():
+                node = _tri_state_node(key, cr.get_selected())
+                if node is not None:
+                    new_rule.children.append(node)
+            be = _merge_blur(
+                rule.get_child("background-effect") if rule else None,
+                blur_row.get_active(),
+            )
+            if be is not None:
                 new_rule.children.append(be)
             op = op_row.get_value()
             if op < 1.0:
                 op_node = KdlNode("opacity")
                 op_node.args = [round(op, 2)]
                 new_rule.children.append(op_node)
+            new_rule.children.extend(
+                _carry_over_children(rule, _LAYER_RULE_EDITOR_CHILDREN)
+            )
 
             rules = self._get_layer_rules()
             if idx >= 0 and 0 <= idx < len(rules):
@@ -1169,7 +1324,7 @@ class WindowRulesPage(BasePage):
                     new_rule.source_file = self._get_rules()[-1].source_file
                 self._nodes.append(new_rule)
             self._commit("layer rule")
-            self._rebuild_layer()
+            self.refresh()
             dialog.close()
 
         save_btn.connect("clicked", _save)
